@@ -8,6 +8,7 @@ export type ScreenId =
   | 'today'
   | 'study-plan'
   | 'add-topic'
+  | 'habits'
   | 'timer'
   | 'subjects'
   | 'goals'
@@ -95,6 +96,37 @@ export interface AppSettings {
   theme: ThemeMode;
 }
 
+export type HabitIconId =
+  | 'check'
+  | 'book'
+  | 'dumbbell'
+  | 'droplet'
+  | 'moon'
+  | 'sun'
+  | 'heart'
+  | 'flame'
+  | 'brain'
+  | 'pen'
+  | 'music'
+  | 'coffee'
+  | 'clock'
+  | 'sparkles'
+  | 'target'
+  | 'leaf';
+
+export interface Habit {
+  id: string;
+  name: string;
+  icon?: HabitIconId;
+  color: string;
+  repeatDays: number[]; // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  startDate: string; // YYYY-MM-DD (local date the habit started existing)
+  order: number;
+  createdAt: string;
+}
+
+export type HabitLogMap = Record<string, string[]>; // YYYY-MM-DD -> completed habitIds
+
 export interface AppState {
   subjects: Subject[];
   topics: Topic[];
@@ -104,6 +136,8 @@ export interface AppState {
   rewards: Reward[];
   exams: ExamResult[];
   settings: AppSettings;
+  habits: Habit[];
+  habitLogs: HabitLogMap;
 }
 
 export interface StudyProfile {

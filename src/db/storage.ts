@@ -54,6 +54,8 @@ export function createDefaultState(): AppState {
       notificationsEnabled: false,
       theme: 'dark',
     },
+    habits: [],
+    habitLogs: {},
   };
 }
 
@@ -119,6 +121,29 @@ export function mergeWithDefaults(partial: Partial<AppState> | null | undefined)
     settings: partial.settings
       ? { ...defaults.settings, ...partial.settings }
       : defaults.settings,
+    habits: Array.isArray(partial.habits)
+      ? partial.habits.map((h, idx) => ({
+          ...h,
+          repeatDays:
+            Array.isArray(h.repeatDays) && h.repeatDays.length > 0
+              ? h.repeatDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+              : [0, 1, 2, 3, 4, 5, 6],
+          startDate:
+            typeof h.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.startDate)
+              ? h.startDate
+              : defaults.goal.startDate,
+          order: typeof h.order === 'number' ? h.order : idx,
+        }))
+      : defaults.habits,
+    habitLogs:
+      partial.habitLogs && typeof partial.habitLogs === 'object' && !Array.isArray(partial.habitLogs)
+        ? Object.fromEntries(
+            Object.entries(partial.habitLogs).map(([date, ids]) => [
+              date,
+              Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [],
+            ])
+          )
+        : defaults.habitLogs,
   };
 }
 

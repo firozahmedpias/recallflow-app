@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   Flame,
+  ListChecks,
   Menu,
   Moon,
   Pencil,
@@ -37,6 +38,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { id: 'today', label: 'Today', icon: CalendarCheck2 },
   { id: 'study-plan', label: 'Study Plan', icon: CalendarDays },
   { id: 'add-topic', label: 'Add Topic', icon: Plus },
+  { id: 'habits', label: 'Habits', icon: ListChecks },
   { id: 'timer', label: 'Study Timer', icon: Timer },
   { id: 'subjects', label: 'Subjects', icon: BookOpen },
   { id: 'goals', label: 'Goals & Rewards', icon: Trophy },
@@ -351,38 +353,40 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         aria-label="Mobile bottom navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#0E1422]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-5 items-center h-14">
+        <div className="grid grid-cols-6 items-center h-14 px-0.5">
           <button
             type="button"
             onClick={() => {
               setMoreOpen(false);
               setActiveScreen('today');
             }}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            className={`h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${
               activeScreen === 'today' && !moreOpen
                 ? 'text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <CalendarCheck2 className="w-5 h-5" />
-            <span className="text-[11px] font-medium whitespace-nowrap">Today</span>
+            <CalendarCheck2 className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none tracking-tight font-medium whitespace-nowrap">
+              Today
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => {
               setMoreOpen(false);
-              setActiveScreen('timer');
+              setActiveScreen('habits');
             }}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-              activeScreen === 'timer' && !moreOpen
+            className={`h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${
+              activeScreen === 'habits' && !moreOpen
                 ? 'text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Timer className="w-5 h-5" />
-            <span className="text-[11px] font-medium whitespace-nowrap tabular-nums">
-              {isTimerActive ? formatTimerShort(timer.remainingSeconds) : 'Timer'}
+            <ListChecks className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none tracking-tight font-medium whitespace-nowrap">
+              Habit
             </span>
           </button>
 
@@ -392,17 +396,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               setMoreOpen(false);
               setActiveScreen('add-topic');
             }}
-            className="h-full flex flex-col items-center justify-center cursor-pointer"
+            className="h-full min-w-0 flex flex-col items-center justify-center cursor-pointer"
             aria-label="Add studied topic"
           >
             <span
-              className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-transform active:scale-95 ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-transform active:scale-95 ${
                 activeScreen === 'add-topic' && !moreOpen
                   ? 'bg-indigo-500 text-white'
                   : 'bg-indigo-600 text-white'
               }`}
             >
-              <Plus className="w-5 h-5" />
+              <Plus className="w-[18px] h-[18px]" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              setActiveScreen('timer');
+            }}
+            className={`h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${
+              activeScreen === 'timer' && !moreOpen
+                ? 'text-indigo-600 dark:text-indigo-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Timer className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none tracking-tight font-medium whitespace-nowrap tabular-nums">
+              {isTimerActive ? formatTimerShort(timer.remainingSeconds) : 'Timer'}
             </span>
           </button>
 
@@ -412,28 +434,32 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               setMoreOpen(false);
               setActiveScreen('subjects');
             }}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            className={`h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${
               activeScreen === 'subjects' && !moreOpen
                 ? 'text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <BookOpen className="w-5 h-5" />
-            <span className="text-[11px] font-medium whitespace-nowrap">Subjects</span>
+            <BookOpen className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none tracking-tight font-medium whitespace-nowrap">
+              Subjects
+            </span>
           </button>
 
           <button
             type="button"
             onClick={openMoreSheet}
-            className={`h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            className={`h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${
               moreOpen || isMoreActive
                 ? 'text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
             aria-expanded={moreOpen}
           >
-            <Menu className="w-5 h-5" />
-            <span className="text-[11px] font-medium whitespace-nowrap">More</span>
+            <Menu className="w-[18px] h-[18px] shrink-0" />
+            <span className="text-[10px] leading-none tracking-tight font-medium whitespace-nowrap">
+              More
+            </span>
           </button>
         </div>
       </nav>

@@ -4,6 +4,8 @@ import {
   AppState,
   ExamResult,
   Goal,
+  Habit,
+  HabitIconId,
   Reward,
   ScreenId,
   Session,
@@ -121,6 +123,21 @@ interface StudyContextValue {
   // Exams
   addExamResult: (input: Omit<ExamResult, 'id'>) => ExamResult;
   deleteExamResult: (examId: string) => void;
+
+  // Habits
+  addHabit: (input: {
+    name: string;
+    icon?: HabitIconId;
+    color: string;
+    repeatDays: number[];
+  }) => Habit;
+  updateHabit: (
+    habitId: string,
+    updates: Partial<Pick<Habit, 'name' | 'icon' | 'color' | 'repeatDays'>>
+  ) => void;
+  deleteHabit: (habitId: string) => void;
+  reorderHabit: (habitId: string, direction: 'up' | 'down') => void;
+  toggleHabitCompletion: (habitId: string, dateISO: string) => void;
 
   // Settings & Data
   updateSettings: (updates: Partial<AppSettings>) => void;
@@ -1154,6 +1171,142 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [setState, activeProfile.name, showToast]
   );
 
+  const addHabit = useCallback(
+    (input: { name: string; icon?: HabitIconId; color: string; repeatDays: number[] }): Habit => {
+      const normalizedDays = Array.from(
+        new Set(input.repeatDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+      ).sort((a, b) => a - b);
+
+      const newHabit: Habit = {
+        id: generateId('hab'),
+        name: input.name.trim(),
+        icon: input.icon || 'check',
+        color: input.color || SUBJECT_COLORS[0],
+        repeatDays: normalizedDays.length > 0 ? normalizedDays : [0, 1, 2, 3, 4, 5, 6],
+        startDate: getTodayISO(),
+        order: state.habits.length,
+        createdAt: new Date().toISOString(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        habits: [...prev.habits, { ...newHabit, order: prev.habits.length }],
+      }));
+      showToast(`Added habit "${newHabit.name}"`);
+      return newHabit;
+    },
+    [setState, showToast, state.habits.length]
+  );
+
+  const updateHabit = useCallback(
+    (
+      habitId: string,
+      updates: Partial<Pick<Habit, 'name' | 'icon' | 'color' | 'repeatDays'>>
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        habits: prev.habits.map((h) => {
+          if (h.id !== habitId) return h;
+          const nextDays = updates.repeatDays
+            ? Array.from(
+                new Set(updates.repeatDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))
+              ).sort((a, b) => a - b)
+            : h.repeatDays;
+          return {
+            ...h,
+            name: updates.name !== undefined ? updates.name.trim() || h.name : h.name,
+            icon: updates.icon !== undefined ? updates.icon : h.icon,
+            color: updates.color !== undefined ? updates.color : h.color,
+            repeatDays: nextDays.length > 0 ? nextDays : h.repeatDays,
+          };
+        }),
+      }));
+      showToast('Habit updated');
+    },
+    [setState, showToast]
+  );
+
+  const deleteHabit = useCallback(
+    (habitId: string) => {
+      setState((prev) => {
+        const nextHabits = prev.habits
+          .filter((h) => h.id !== habitId)
+          .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt))
+          .map((h, idx) => ({ ...h, order: idx }));
+
+        const nextLogs: Record<string, string[]> = {};
+        for (const [dateKey, ids] of Object.entries(prev.habitLogs || {})) {
+          const filtered = ids.filter((id) => id !== habitId);
+          if (filtered.length > 0) {
+            nextLogs[dateKey] = filtered;
+          }
+        }
+
+        return {
+          ...prev,
+          habits: nextHabits,
+          habitLogs: nextLogs,
+        };
+      });
+      showToast('Habit deleted');
+    },
+    [setState, showToast]
+  );
+
+  const reorderHabit = useCallback(
+    (habitId: string, direction: 'up' | 'down') => {
+      setState((prev) => {
+        const sorted = [...prev.habits].sort(
+          (a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)
+        );
+        const index = sorted.findIndex((h) => h.id === habitId);
+        if (index === -1) return prev;
+        const targetIndex = direction === 'up' ? index - 1 : index + 1;
+        if (targetIndex < 0 || targetIndex >= sorted.length) return prev;
+
+        const next = [...sorted];
+        const [moved] = next.splice(index, 1);
+        next.splice(targetIndex, 0, moved);
+
+        return {
+          ...prev,
+          habits: next.map((h, idx) => ({ ...h, order: idx })),
+        };
+      });
+    },
+    [setState]
+  );
+
+  const toggleHabitCompletion = useCallback(
+    (habitId: string, dateISO: string) => {
+      const today = getTodayISO();
+      if (dateISO > today) {
+        return;
+      }
+
+      setState((prev) => {
+        const currentIds = Array.isArray(prev.habitLogs?.[dateISO]) ? prev.habitLogs[dateISO] : [];
+        const exists = currentIds.includes(habitId);
+        const nextIds = exists
+          ? currentIds.filter((id) => id !== habitId)
+          : [...currentIds, habitId];
+
+        const nextLogs = { ...(prev.habitLogs || {}) };
+        if (nextIds.length > 0) {
+          nextLogs[dateISO] = nextIds;
+        } else {
+          delete nextLogs[dateISO];
+        }
+
+        return {
+          ...prev,
+          habitLogs: nextLogs,
+        };
+      });
+    },
+    [setState]
+  );
+
   const resetAllData = useCallback(() => {
     const fresh = createDefaultState();
     fresh.settings.theme = state.settings.theme;
@@ -1212,6 +1365,11 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     claimReward,
     addExamResult,
     deleteExamResult,
+    addHabit,
+    updateHabit,
+    deleteHabit,
+    reorderHabit,
+    toggleHabitCompletion,
     updateSettings,
     exportDataJSON,
     importDataJSON,

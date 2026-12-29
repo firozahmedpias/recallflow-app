@@ -11744,7 +11744,9 @@ function createDefaultState() {
 			breakPromptsEnabled: true,
 			notificationsEnabled: false,
 			theme: "dark"
-		}
+		},
+		habits: [],
+		habitLogs: {}
 	};
 }
 function createDefaultProfile(id = "profile_default", name = "Scholar", subtitle = "Personal Study Space", avatarColor = "#6366F1") {
@@ -11796,7 +11798,22 @@ function mergeWithDefaults(partial) {
 		settings: partial.settings ? {
 			...defaults.settings,
 			...partial.settings
-		} : defaults.settings
+		} : defaults.settings,
+		habits: Array.isArray(partial.habits) ? partial.habits.map((h, idx) => ({
+			...h,
+			repeatDays: Array.isArray(h.repeatDays) && h.repeatDays.length > 0 ? h.repeatDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6
+			],
+			startDate: typeof h.startDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h.startDate) ? h.startDate : defaults.goal.startDate,
+			order: typeof h.order === "number" ? h.order : idx
+		})) : defaults.habits,
+		habitLogs: partial.habitLogs && typeof partial.habitLogs === "object" && !Array.isArray(partial.habitLogs) ? Object.fromEntries(Object.entries(partial.habitLogs).map(([date, ids]) => [date, Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : []])) : defaults.habitLogs
 	};
 }
 function normalizeWorkspaceStore(raw) {
@@ -13499,6 +13516,109 @@ var StudyProvider = ({ children }) => {
 		activeProfile.name,
 		showToast
 	]);
+	const addHabit = (0, import_react.useCallback)((input) => {
+		const normalizedDays = Array.from(new Set(input.repeatDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort((a, b) => a - b);
+		const newHabit = {
+			id: generateId("hab"),
+			name: input.name.trim(),
+			icon: input.icon || "check",
+			color: input.color || SUBJECT_COLORS[0],
+			repeatDays: normalizedDays.length > 0 ? normalizedDays : [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6
+			],
+			startDate: getTodayISO(),
+			order: state.habits.length,
+			createdAt: (/* @__PURE__ */ new Date()).toISOString()
+		};
+		setState((prev) => ({
+			...prev,
+			habits: [...prev.habits, {
+				...newHabit,
+				order: prev.habits.length
+			}]
+		}));
+		showToast(`Added habit "${newHabit.name}"`);
+		return newHabit;
+	}, [
+		setState,
+		showToast,
+		state.habits.length
+	]);
+	const updateHabit = (0, import_react.useCallback)((habitId, updates) => {
+		setState((prev) => ({
+			...prev,
+			habits: prev.habits.map((h) => {
+				if (h.id !== habitId) return h;
+				const nextDays = updates.repeatDays ? Array.from(new Set(updates.repeatDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort((a, b) => a - b) : h.repeatDays;
+				return {
+					...h,
+					name: updates.name !== void 0 ? updates.name.trim() || h.name : h.name,
+					icon: updates.icon !== void 0 ? updates.icon : h.icon,
+					color: updates.color !== void 0 ? updates.color : h.color,
+					repeatDays: nextDays.length > 0 ? nextDays : h.repeatDays
+				};
+			})
+		}));
+		showToast("Habit updated");
+	}, [setState, showToast]);
+	const deleteHabit = (0, import_react.useCallback)((habitId) => {
+		setState((prev) => {
+			const nextHabits = prev.habits.filter((h) => h.id !== habitId).sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)).map((h, idx) => ({
+				...h,
+				order: idx
+			}));
+			const nextLogs = {};
+			for (const [dateKey, ids] of Object.entries(prev.habitLogs || {})) {
+				const filtered = ids.filter((id) => id !== habitId);
+				if (filtered.length > 0) nextLogs[dateKey] = filtered;
+			}
+			return {
+				...prev,
+				habits: nextHabits,
+				habitLogs: nextLogs
+			};
+		});
+		showToast("Habit deleted");
+	}, [setState, showToast]);
+	const reorderHabit = (0, import_react.useCallback)((habitId, direction) => {
+		setState((prev) => {
+			const sorted = [...prev.habits].sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
+			const index = sorted.findIndex((h) => h.id === habitId);
+			if (index === -1) return prev;
+			const targetIndex = direction === "up" ? index - 1 : index + 1;
+			if (targetIndex < 0 || targetIndex >= sorted.length) return prev;
+			const next = [...sorted];
+			const [moved] = next.splice(index, 1);
+			next.splice(targetIndex, 0, moved);
+			return {
+				...prev,
+				habits: next.map((h, idx) => ({
+					...h,
+					order: idx
+				}))
+			};
+		});
+	}, [setState]);
+	const toggleHabitCompletion = (0, import_react.useCallback)((habitId, dateISO) => {
+		if (dateISO > getTodayISO()) return;
+		setState((prev) => {
+			const currentIds = Array.isArray(prev.habitLogs?.[dateISO]) ? prev.habitLogs[dateISO] : [];
+			const nextIds = currentIds.includes(habitId) ? currentIds.filter((id) => id !== habitId) : [...currentIds, habitId];
+			const nextLogs = { ...prev.habitLogs || {} };
+			if (nextIds.length > 0) nextLogs[dateISO] = nextIds;
+			else delete nextLogs[dateISO];
+			return {
+				...prev,
+				habitLogs: nextLogs
+			};
+		});
+	}, [setState]);
 	const resetAllData = (0, import_react.useCallback)(() => {
 		const fresh = createDefaultState();
 		fresh.settings.theme = state.settings.theme;
@@ -13561,6 +13681,11 @@ var StudyProvider = ({ children }) => {
 		claimReward,
 		addExamResult,
 		deleteExamResult,
+		addHabit,
+		updateHabit,
+		deleteHabit,
+		reorderHabit,
+		toggleHabitCompletion,
 		updateSettings,
 		exportDataJSON,
 		importDataJSON,
@@ -13667,6 +13792,19 @@ var ArrowDownRight = createLucideIcon("arrow-down-right", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ArrowDown = createLucideIcon("arrow-down", [["path", {
+	d: "M12 5v14",
+	key: "s699le"
+}], ["path", {
+	d: "m19 12-7 7-7-7",
+	key: "1idqje"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var ArrowLeft = createLucideIcon("arrow-left", [["path", {
 	d: "m12 19-7-7 7-7",
 	key: "1l729n"
@@ -13699,6 +13837,19 @@ var ArrowUpRight = createLucideIcon("arrow-up-right", [["path", {
 }], ["path", {
 	d: "M7 17 17 7",
 	key: "1vkiza"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var ArrowUp = createLucideIcon("arrow-up", [["path", {
+	d: "m5 12 7-7 7 7",
+	key: "hav0vg"
+}], ["path", {
+	d: "M12 19V5",
+	key: "x0mq9r"
 }]]);
 /**
 * @license lucide-react v0.546.0 - ISC
@@ -13759,6 +13910,46 @@ var BookPlus = createLucideIcon("book-plus", [
 	["path", {
 		d: "M9 10h6",
 		key: "9gxzsh"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Brain = createLucideIcon("brain", [
+	["path", {
+		d: "M12 18V5",
+		key: "adv99a"
+	}],
+	["path", {
+		d: "M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4",
+		key: "1e3is1"
+	}],
+	["path", {
+		d: "M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5",
+		key: "1gqd8o"
+	}],
+	["path", {
+		d: "M17.997 5.125a4 4 0 0 1 2.526 5.77",
+		key: "iwvgf7"
+	}],
+	["path", {
+		d: "M18 18a4 4 0 0 0 2-7.464",
+		key: "efp6ie"
+	}],
+	["path", {
+		d: "M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517",
+		key: "1gq6am"
+	}],
+	["path", {
+		d: "M6 18a4 4 0 0 1-2-7.464",
+		key: "k1g0md"
+	}],
+	["path", {
+		d: "M6.003 5.125a4 4 0 0 0-2.526 5.77",
+		key: "q97ue3"
 	}]
 ]);
 /**
@@ -14113,6 +14304,44 @@ var Download = createLucideIcon("download", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Droplet = createLucideIcon("droplet", [["path", {
+	d: "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z",
+	key: "c7niix"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Dumbbell = createLucideIcon("dumbbell", [
+	["path", {
+		d: "M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z",
+		key: "9m4mmf"
+	}],
+	["path", {
+		d: "m2.5 21.5 1.4-1.4",
+		key: "17g3f0"
+	}],
+	["path", {
+		d: "m20.1 3.9 1.4-1.4",
+		key: "1qn309"
+	}],
+	["path", {
+		d: "M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z",
+		key: "1t2c92"
+	}],
+	["path", {
+		d: "m9.6 14.4 4.8-4.8",
+		key: "6umqxw"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var FileSpreadsheet = createLucideIcon("file-spreadsheet", [
 	["path", {
 		d: "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z",
@@ -14281,6 +14510,57 @@ var Gift = createLucideIcon("gift", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Heart = createLucideIcon("heart", [["path", {
+	d: "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5",
+	key: "mvr1a0"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Leaf = createLucideIcon("leaf", [["path", {
+	d: "M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z",
+	key: "nnexq3"
+}], ["path", {
+	d: "M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12",
+	key: "mt58a7"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var ListChecks = createLucideIcon("list-checks", [
+	["path", {
+		d: "M13 5h8",
+		key: "a7qcls"
+	}],
+	["path", {
+		d: "M13 12h8",
+		key: "h98zly"
+	}],
+	["path", {
+		d: "M13 19h8",
+		key: "c3s6r1"
+	}],
+	["path", {
+		d: "m3 17 2 2 4-4",
+		key: "1jhpwq"
+	}],
+	["path", {
+		d: "m3 7 2 2 4-4",
+		key: "1obspn"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Lock = createLucideIcon("lock", [["rect", {
 	width: "18",
 	height: "11",
@@ -14319,10 +14599,44 @@ var Menu = createLucideIcon("menu", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Minus = createLucideIcon("minus", [["path", {
+	d: "M5 12h14",
+	key: "1ays0h"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Moon = createLucideIcon("moon", [["path", {
 	d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401",
 	key: "kfwtm"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Music = createLucideIcon("music", [
+	["path", {
+		d: "M9 18V5l12-2v13",
+		key: "1jmyc2"
+	}],
+	["circle", {
+		cx: "6",
+		cy: "18",
+		r: "3",
+		key: "fqmcym"
+	}],
+	["circle", {
+		cx: "18",
+		cy: "16",
+		r: "3",
+		key: "1hluhg"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -14591,6 +14905,32 @@ var Sun = createLucideIcon("sun", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Target = createLucideIcon("target", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "10",
+		key: "1mglay"
+	}],
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "6",
+		key: "1vlfrh"
+	}],
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "2",
+		key: "1c9p78"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Timer = createLucideIcon("timer", [
 	["line", {
 		x1: "10",
@@ -14641,6 +14981,19 @@ var Trash2 = createLucideIcon("trash-2", [
 		key: "e791ji"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var TrendingDown = createLucideIcon("trending-down", [["path", {
+	d: "M16 17h6v-6",
+	key: "t6n2it"
+}], ["path", {
+	d: "m22 17-8.5-8.5-5 5L2 7",
+	key: "x473p"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -15012,6 +15365,11 @@ var ALL_NAV_ITEMS = [
 		icon: Plus
 	},
 	{
+		id: "habits",
+		label: "Habits",
+		icon: ListChecks
+	},
+	{
 		id: "timer",
 		label: "Study Timer",
 		icon: Timer
@@ -15310,7 +15668,7 @@ var AppShell = ({ children }) => {
 				"aria-label": "Mobile bottom navigation",
 				className: "md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#0E1422]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "grid grid-cols-5 items-center h-14",
+					className: "grid grid-cols-6 items-center h-14 px-0.5",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
@@ -15318,9 +15676,9 @@ var AppShell = ({ children }) => {
 								setMoreOpen(false);
 								setActiveScreen("today");
 							},
-							className: `h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${activeScreen === "today" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalendarCheck2, { className: "w-5 h-5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-[11px] font-medium whitespace-nowrap",
+							className: `h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${activeScreen === "today" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CalendarCheck2, { className: "w-[18px] h-[18px] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] leading-none tracking-tight font-medium whitespace-nowrap",
 								children: "Today"
 							})]
 						}),
@@ -15328,12 +15686,12 @@ var AppShell = ({ children }) => {
 							type: "button",
 							onClick: () => {
 								setMoreOpen(false);
-								setActiveScreen("timer");
+								setActiveScreen("habits");
 							},
-							className: `h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${activeScreen === "timer" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Timer, { className: "w-5 h-5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-[11px] font-medium whitespace-nowrap tabular-nums",
-								children: isTimerActive ? formatTimerShort(timer.remainingSeconds) : "Timer"
+							className: `h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${activeScreen === "habits" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ListChecks, { className: "w-[18px] h-[18px] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] leading-none tracking-tight font-medium whitespace-nowrap",
+								children: "Habit"
 							})]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
@@ -15342,12 +15700,24 @@ var AppShell = ({ children }) => {
 								setMoreOpen(false);
 								setActiveScreen("add-topic");
 							},
-							className: "h-full flex flex-col items-center justify-center cursor-pointer",
+							className: "h-full min-w-0 flex flex-col items-center justify-center cursor-pointer",
 							"aria-label": "Add studied topic",
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: `w-10 h-10 rounded-2xl flex items-center justify-center transition-transform active:scale-95 ${activeScreen === "add-topic" && !moreOpen ? "bg-indigo-500 text-white" : "bg-indigo-600 text-white"}`,
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-5 h-5" })
+								className: `w-9 h-9 rounded-xl flex items-center justify-center transition-transform active:scale-95 ${activeScreen === "add-topic" && !moreOpen ? "bg-indigo-500 text-white" : "bg-indigo-600 text-white"}`,
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-[18px] h-[18px]" })
 							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							onClick: () => {
+								setMoreOpen(false);
+								setActiveScreen("timer");
+							},
+							className: `h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${activeScreen === "timer" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Timer, { className: "w-[18px] h-[18px] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] leading-none tracking-tight font-medium whitespace-nowrap tabular-nums",
+								children: isTimerActive ? formatTimerShort(timer.remainingSeconds) : "Timer"
+							})]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
@@ -15355,19 +15725,19 @@ var AppShell = ({ children }) => {
 								setMoreOpen(false);
 								setActiveScreen("subjects");
 							},
-							className: `h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${activeScreen === "subjects" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, { className: "w-5 h-5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-[11px] font-medium whitespace-nowrap",
+							className: `h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${activeScreen === "subjects" && !moreOpen ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BookOpen, { className: "w-[18px] h-[18px] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] leading-none tracking-tight font-medium whitespace-nowrap",
 								children: "Subjects"
 							})]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 							type: "button",
 							onClick: openMoreSheet,
-							className: `h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer ${moreOpen || isMoreActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
+							className: `h-full min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 cursor-pointer ${moreOpen || isMoreActive ? "text-indigo-600 dark:text-indigo-400" : "text-slate-500 dark:text-slate-400"}`,
 							"aria-expanded": moreOpen,
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, { className: "w-5 h-5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "text-[11px] font-medium whitespace-nowrap",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, { className: "w-[18px] h-[18px] shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[10px] leading-none tracking-tight font-medium whitespace-nowrap",
 								children: "More"
 							})]
 						})
@@ -20577,6 +20947,1710 @@ var SettingsScreen = () => {
 		]
 	});
 };
+// src/utils/habits.ts
+var ALL_DAYS_OF_WEEK = [
+	0,
+	1,
+	2,
+	3,
+	4,
+	5,
+	6
+];
+var WEEKDAY_SHORT_LABELS = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+var WEEKDAY_MIN_LABELS = [
+	"S",
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S"
+];
+var MONDAY_FIRST_DAYS = [
+	1,
+	2,
+	3,
+	4,
+	5,
+	6,
+	0
+];
+function sortHabits(habits) {
+	return [...habits].sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt));
+}
+function formatRepeatDays(repeatDays) {
+	const unique = Array.from(new Set(repeatDays)).sort((a, b) => a - b);
+	if (unique.length === 7 || unique.length === 0) return "Every day";
+	if (unique.length === 5 && [
+		1,
+		2,
+		3,
+		4,
+		5
+	].every((d) => unique.includes(d))) return "Weekdays";
+	if (unique.length === 2 && unique.includes(0) && unique.includes(6)) return "Weekends";
+	return MONDAY_FIRST_DAYS.filter((d) => unique.includes(d)).map((d) => WEEKDAY_SHORT_LABELS[d]).join(", ");
+}
+function habitExistedOnDate(habit, dateISO) {
+	return dateISO >= habit.startDate;
+}
+function isHabitScheduledOnDayOfWeek(habit, dateISO) {
+	const dayOfWeek = parseLocalDateISO(dateISO).getDay();
+	return habit.repeatDays.includes(dayOfWeek);
+}
+/**
+* True only when the habit existed on dateISO AND is scheduled on that weekday.
+*/
+function isHabitScheduledOnDate(habit, dateISO) {
+	return habitExistedOnDate(habit, dateISO) && isHabitScheduledOnDayOfWeek(habit, dateISO);
+}
+function isHabitCompletedOnDate(habitId, dateISO, habitLogs) {
+	const list = habitLogs[dateISO];
+	return Array.isArray(list) && list.includes(habitId);
+}
+/**
+* Computes current and best streaks for a single habit.
+* Unscheduled days do NOT break streaks and do NOT increment them.
+* If today is scheduled and not yet ticked, the active streak from the
+* previous scheduled day is preserved until the day ends.
+*/
+function calculateHabitStreaks(habit, habitLogs, todayISO = getTodayISO()) {
+	if (!habit.repeatDays.length || habit.startDate > todayISO) return {
+		currentStreak: 0,
+		bestStreak: 0
+	};
+	let currentStreak = 0;
+	let cursor = todayISO;
+	let skippedUncheckedToday = false;
+	while (cursor >= habit.startDate) {
+		if (isHabitScheduledOnDayOfWeek(habit, cursor)) {
+			if (isHabitCompletedOnDate(habit.id, cursor, habitLogs)) currentStreak += 1;
+			else if (cursor === todayISO && !skippedUncheckedToday) skippedUncheckedToday = true;
+			else break;
+		}
+		cursor = addDaysISO(cursor, -1);
+	}
+	let bestStreak = 0;
+	let run = 0;
+	let fwd = habit.startDate;
+	while (fwd <= todayISO) {
+		if (isHabitScheduledOnDayOfWeek(habit, fwd)) {
+			if (isHabitCompletedOnDate(habit.id, fwd, habitLogs)) {
+				run += 1;
+				if (run > bestStreak) bestStreak = run;
+			} else if (fwd < todayISO) run = 0;
+		}
+		fwd = addDaysISO(fwd, 1);
+	}
+	return {
+		currentStreak,
+		bestStreak: Math.max(bestStreak, currentStreak)
+	};
+}
+function getDailyHabitReport(habits, habitLogs, dateISO, todayISO = getTodayISO()) {
+	const isFuture = dateISO > todayISO;
+	const scheduled = sortHabits(habits).filter((h) => isHabitScheduledOnDate(h, dateISO));
+	const completed = [];
+	const missed = [];
+	const upcoming = [];
+	for (const habit of scheduled) if (isFuture) upcoming.push(habit);
+	else if (isHabitCompletedOnDate(habit.id, dateISO, habitLogs)) completed.push(habit);
+	else missed.push(habit);
+	return {
+		dateISO,
+		isFuture,
+		scheduled,
+		completed,
+		missed,
+		upcoming,
+		percent: !isFuture && scheduled.length > 0 ? Math.round(completed.length / scheduled.length * 100) : null
+	};
+}
+function getWeeklyHabitReport(habits, habitLogs, weekStartISO, todayISO = getTodayISO()) {
+	const days = [];
+	for (let i = 0; i < 7; i++) days.push(addDaysISO(weekStartISO, i));
+	const weekEndISO = days[6];
+	let totalDone = 0;
+	let totalScheduled = 0;
+	return {
+		weekStartISO,
+		weekEndISO,
+		days,
+		rows: sortHabits(habits).map((habit) => {
+			let doneCount = 0;
+			let scheduledCount = 0;
+			const cells = days.map((dateISO) => {
+				if (!habitExistedOnDate(habit, dateISO)) return {
+					dateISO,
+					status: "not_created"
+				};
+				if (!isHabitScheduledOnDayOfWeek(habit, dateISO)) return {
+					dateISO,
+					status: "unscheduled"
+				};
+				if (dateISO > todayISO) return {
+					dateISO,
+					status: "upcoming"
+				};
+				scheduledCount += 1;
+				if (isHabitCompletedOnDate(habit.id, dateISO, habitLogs)) {
+					doneCount += 1;
+					return {
+						dateISO,
+						status: "done"
+					};
+				}
+				return {
+					dateISO,
+					status: "missed"
+				};
+			});
+			totalDone += doneCount;
+			totalScheduled += scheduledCount;
+			return {
+				habit,
+				cells,
+				doneCount,
+				scheduledCount,
+				percent: scheduledCount > 0 ? Math.round(doneCount / scheduledCount * 100) : null
+			};
+		}),
+		totalDone,
+		totalScheduled,
+		overallPercent: totalScheduled > 0 ? Math.round(totalDone / totalScheduled * 100) : null
+	};
+}
+function getMonthlyHabitReport(habits, habitLogs, year, monthIndex, todayISO = getTodayISO()) {
+	const firstDay = new Date(year, monthIndex, 1);
+	const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+	const label = firstDay.toLocaleDateString(void 0, {
+		month: "long",
+		year: "numeric"
+	});
+	const leadingEmptyCells = (firstDay.getDay() + 6) % 7;
+	const sortedHabits = sortHabits(habits);
+	const perHabitTotals = /* @__PURE__ */ new Map();
+	for (const h of sortedHabits) perHabitTotals.set(h.id, {
+		done: 0,
+		scheduled: 0
+	});
+	let totalDone = 0;
+	let totalScheduled = 0;
+	const days = [];
+	for (let day = 1; day <= daysInMonth; day++) {
+		const dateISO = formatLocalDateISO(new Date(year, monthIndex, day));
+		const isFuture = dateISO > todayISO;
+		const isToday = dateISO === todayISO;
+		let doneCount = 0;
+		let scheduledCount = 0;
+		if (!isFuture) {
+			for (const h of sortedHabits) if (isHabitScheduledOnDate(h, dateISO)) {
+				scheduledCount += 1;
+				const bucket = perHabitTotals.get(h.id);
+				bucket.scheduled += 1;
+				if (isHabitCompletedOnDate(h.id, dateISO, habitLogs)) {
+					doneCount += 1;
+					bucket.done += 1;
+				}
+			}
+			totalDone += doneCount;
+			totalScheduled += scheduledCount;
+		}
+		days.push({
+			dateISO,
+			day,
+			doneCount,
+			scheduledCount,
+			ratio: !isFuture && scheduledCount > 0 ? doneCount / scheduledCount : null,
+			isFuture,
+			isToday
+		});
+	}
+	const habitStats = sortedHabits.map((habit) => {
+		const bucket = perHabitTotals.get(habit.id) || {
+			done: 0,
+			scheduled: 0
+		};
+		return {
+			habit,
+			doneCount: bucket.done,
+			scheduledCount: bucket.scheduled,
+			percent: bucket.scheduled > 0 ? Math.round(bucket.done / bucket.scheduled * 100) : null
+		};
+	});
+	const eligible = habitStats.filter((s) => s.scheduledCount > 0 && s.percent !== null);
+	let bestHabit = null;
+	let weakestHabit = null;
+	if (eligible.length > 0) {
+		bestHabit = [...eligible].sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0) || b.doneCount - a.doneCount)[0];
+		if (eligible.length > 1) weakestHabit = [...eligible].sort((a, b) => (a.percent ?? 0) - (b.percent ?? 0) || a.doneCount - b.doneCount)[0];
+	}
+	return {
+		year,
+		monthIndex,
+		label,
+		leadingEmptyCells,
+		days,
+		habitStats,
+		totalDone,
+		totalScheduled,
+		overallPercent: totalScheduled > 0 ? Math.round(totalDone / totalScheduled * 100) : null,
+		bestHabit,
+		weakestHabit
+	};
+}
+function formatWeekRange(weekStartISO) {
+	const start = parseLocalDateISO(weekStartISO);
+	const end = parseLocalDateISO(addDaysISO(weekStartISO, 6));
+	if (start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth()) return `${start.toLocaleDateString(void 0, { month: "short" })} ${start.getDate()} – ${end.getDate()}, ${end.getFullYear()}`;
+	return `${start.toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric"
+	})} – ${end.toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	})}`;
+}
+// src/components/HabitIcon.tsx
+var HABIT_ICON_OPTIONS = [
+	{
+		id: "check",
+		label: "Check",
+		Icon: Check
+	},
+	{
+		id: "book",
+		label: "Reading",
+		Icon: BookOpen
+	},
+	{
+		id: "brain",
+		label: "Focus",
+		Icon: Brain
+	},
+	{
+		id: "pen",
+		label: "Writing",
+		Icon: PenLine
+	},
+	{
+		id: "dumbbell",
+		label: "Exercise",
+		Icon: Dumbbell
+	},
+	{
+		id: "droplet",
+		label: "Water",
+		Icon: Droplet
+	},
+	{
+		id: "moon",
+		label: "Sleep",
+		Icon: Moon
+	},
+	{
+		id: "sun",
+		label: "Morning",
+		Icon: Sun
+	},
+	{
+		id: "heart",
+		label: "Health",
+		Icon: Heart
+	},
+	{
+		id: "flame",
+		label: "Energy",
+		Icon: Flame
+	},
+	{
+		id: "coffee",
+		label: "Routine",
+		Icon: Coffee
+	},
+	{
+		id: "clock",
+		label: "Timing",
+		Icon: Clock
+	},
+	{
+		id: "music",
+		label: "Practice",
+		Icon: Music
+	},
+	{
+		id: "leaf",
+		label: "Calm",
+		Icon: Leaf
+	},
+	{
+		id: "target",
+		label: "Goal",
+		Icon: Target
+	},
+	{
+		id: "sparkles",
+		label: "Mindset",
+		Icon: Sparkles
+	}
+];
+var ICON_MAP = HABIT_ICON_OPTIONS.reduce((acc, option) => {
+	acc[option.id] = option.Icon;
+	return acc;
+}, {});
+var HabitIcon = ({ name = "check", className = "w-4 h-4" }) => {
+	const Icon = ICON_MAP[name] || Check;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, { className });
+};
+// src/components/HabitModal.tsx
+var WEEKDAYS = [
+	1,
+	2,
+	3,
+	4,
+	5
+];
+var WEEKENDS = [0, 6];
+var HabitModal = ({ isOpen, habit, onClose, onSave, onDelete }) => {
+	const [name, setName] = (0, import_react.useState)("");
+	const [color, setColor] = (0, import_react.useState)(SUBJECT_COLORS[0]);
+	const [icon, setIcon] = (0, import_react.useState)("check");
+	const [repeatDays, setRepeatDays] = (0, import_react.useState)([...ALL_DAYS_OF_WEEK]);
+	const [error, setError] = (0, import_react.useState)("");
+	const [confirmingDelete, setConfirmingDelete] = (0, import_react.useState)(false);
+	(0, import_react.useEffect)(() => {
+		if (!isOpen) return;
+		if (habit) {
+			setName(habit.name);
+			setColor(habit.color || SUBJECT_COLORS[0]);
+			setIcon(habit.icon || "check");
+			setRepeatDays(habit.repeatDays.length > 0 ? [...habit.repeatDays] : [...ALL_DAYS_OF_WEEK]);
+		} else {
+			setName("");
+			setColor(SUBJECT_COLORS[0]);
+			setIcon("check");
+			setRepeatDays([...ALL_DAYS_OF_WEEK]);
+		}
+		setError("");
+		setConfirmingDelete(false);
+	}, [isOpen, habit]);
+	if (!isOpen) return null;
+	const isEveryDay = repeatDays.length === 7;
+	const isWeekdays = repeatDays.length === 5 && WEEKDAYS.every((d) => repeatDays.includes(d));
+	const isWeekends = repeatDays.length === 2 && WEEKENDS.every((d) => repeatDays.includes(d));
+	const toggleDay = (day) => {
+		setError("");
+		setRepeatDays((prev) => {
+			if (prev.includes(day)) {
+				if (prev.length === 1) return prev;
+				return prev.filter((d) => d !== day);
+			}
+			return [...prev, day].sort((a, b) => a - b);
+		});
+	};
+	const handleSubmit = (e) => {
+		e.preventDefault();
+		const trimmed = name.trim();
+		if (!trimmed) {
+			setError("Please enter a habit name.");
+			return;
+		}
+		if (repeatDays.length === 0) {
+			setError("Select at least one day to repeat.");
+			return;
+		}
+		onSave({
+			name: trimmed,
+			icon,
+			color,
+			repeatDays
+		});
+		onClose();
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4",
+		onClick: onClose,
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": habit ? "Edit habit" : "Add habit",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 shadow-2xl pb-safe",
+			onClick: (e) => e.stopPropagation(),
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-3 sm:hidden" }),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-3 min-w-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0",
+							style: { backgroundColor: color },
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+								name: icon,
+								className: "w-4 h-4"
+							})
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+							className: "text-lg font-bold text-slate-900 dark:text-slate-100 truncate",
+							children: habit ? "Edit habit" : "Add habit"
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onClose,
+						className: "min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+						"aria-label": "Close modal",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-5 h-5" })
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+					onSubmit: handleSubmit,
+					className: "p-5 space-y-5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+								htmlFor: "habit-name-input",
+								className: "block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5",
+								children: "Habit name"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								id: "habit-name-input",
+								type: "text",
+								value: name,
+								onChange: (e) => {
+									setName(e.target.value);
+									if (error) setError("");
+								},
+								placeholder: "e.g., Read 20 pages, Drink water",
+								maxLength: 60,
+								autoFocus: true,
+								className: "w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+							}),
+							error && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400",
+								children: error
+							})
+						] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2",
+							children: "Color"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex flex-wrap gap-2.5",
+							children: SUBJECT_COLORS.map((swatch) => {
+								const selected = color === swatch;
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setColor(swatch),
+									className: `w-9 h-9 rounded-xl transition-transform cursor-pointer ${selected ? "scale-110 ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-[#111827]" : "hover:scale-105"}`,
+									style: { backgroundColor: swatch },
+									"aria-label": `Select color ${swatch}`,
+									"aria-pressed": selected
+								}, swatch);
+							})
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2",
+							children: "Icon"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "grid grid-cols-8 gap-1.5",
+							children: HABIT_ICON_OPTIONS.map((opt) => {
+								const selected = icon === opt.id;
+								const IconComp = opt.Icon;
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setIcon(opt.id),
+									title: opt.label,
+									"aria-label": opt.label,
+									"aria-pressed": selected,
+									className: `min-h-[40px] rounded-xl flex items-center justify-center border transition-colors cursor-pointer ${selected ? "text-white border-transparent" : "bg-slate-50 dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700"}`,
+									style: selected ? { backgroundColor: color } : void 0,
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(IconComp, { className: "w-4 h-4" })
+								}, opt.id);
+							})
+						})] }),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2",
+								children: "Repeat days"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap gap-2 mb-2.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setRepeatDays([...ALL_DAYS_OF_WEEK]),
+										className: `min-h-[36px] px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${isEveryDay ? "bg-indigo-600 border-indigo-600 text-white" : "bg-slate-50 dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300"}`,
+										children: "Every day"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setRepeatDays([...WEEKDAYS]),
+										className: `min-h-[36px] px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${isWeekdays ? "bg-indigo-600 border-indigo-600 text-white" : "bg-slate-50 dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300"}`,
+										children: "Weekdays"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setRepeatDays([...WEEKENDS]),
+										className: `min-h-[36px] px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${isWeekends ? "bg-indigo-600 border-indigo-600 text-white" : "bg-slate-50 dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300"}`,
+										children: "Weekends"
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "grid grid-cols-7 gap-1.5",
+								children: MONDAY_FIRST_DAYS.map((day) => {
+									const active = repeatDays.includes(day);
+									return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => toggleDay(day),
+										"aria-pressed": active,
+										className: `min-h-[42px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${active ? "text-white border-transparent" : "bg-slate-50 dark:bg-[#0B1120] border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400"}`,
+										style: active ? { backgroundColor: color } : void 0,
+										children: WEEKDAY_SHORT_LABELS[day]
+									}, day);
+								})
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-2 text-xs text-slate-500 dark:text-slate-400",
+								children: "Unscheduled days never break your streak."
+							})
+						] }),
+						habit && onDelete && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "pt-2 border-t border-slate-200/80 dark:border-slate-800",
+							children: confirmingDelete ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl bg-rose-500/10 border border-rose-500/25 p-3 space-y-2.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-xs font-medium text-rose-700 dark:text-rose-300",
+									children: [
+										"Delete “",
+										habit.name,
+										"” and its check-in history? This cannot be undone."
+									]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											onDelete(habit.id);
+											onClose();
+										},
+										className: "min-h-[40px] flex-1 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-500 cursor-pointer",
+										children: "Confirm Delete"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setConfirmingDelete(false),
+										className: "min-h-[40px] px-4 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer",
+										children: "Cancel"
+									})]
+								})]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setConfirmingDelete(true),
+								className: "w-full min-h-[42px] rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-4 h-4" }), "Delete habit"]
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2.5 pt-1",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: onClose,
+								className: "min-h-[46px] flex-1 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer",
+								children: "Cancel"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "submit",
+								className: "min-h-[46px] flex-[1.4] rounded-xl bg-indigo-600 text-white text-sm font-bold hover:bg-indigo-500 transition-colors cursor-pointer",
+								children: habit ? "Save changes" : "Add habit"
+							})]
+						})
+					]
+				})
+			]
+		})
+	});
+};
+// src/components/HabitReports.tsx
+function getHeatmapClass(ratio, isFuture) {
+	if (isFuture || ratio === null) return "bg-slate-100 dark:bg-slate-800/40 text-slate-400 dark:text-slate-600";
+	if (ratio === 0) return "bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400";
+	if (ratio < .4) return "bg-emerald-200/90 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-300";
+	if (ratio < .75) return "bg-emerald-400/80 dark:bg-emerald-800/80 text-emerald-950 dark:text-emerald-100";
+	if (ratio < 1) return "bg-emerald-500 text-white";
+	return "bg-emerald-600 text-white font-bold";
+}
+var HabitReports = ({ habits, habitLogs, todayISO, onToggleCompletion }) => {
+	const [period, setPeriod] = (0, import_react.useState)("daily");
+	const [selectedDateISO, setSelectedDateISO] = (0, import_react.useState)(todayISO);
+	const [weekStartISO, setWeekStartISO] = (0, import_react.useState)(() => getWeekStartISO(todayISO));
+	const [monthCursor, setMonthCursor] = (0, import_react.useState)(() => {
+		const d = parseLocalDateISO(todayISO);
+		return {
+			year: d.getFullYear(),
+			monthIndex: d.getMonth()
+		};
+	});
+	const currentWeekStart = (0, import_react.useMemo)(() => getWeekStartISO(todayISO), [todayISO]);
+	const currentMonth = (0, import_react.useMemo)(() => {
+		const d = parseLocalDateISO(todayISO);
+		return {
+			year: d.getFullYear(),
+			monthIndex: d.getMonth()
+		};
+	}, [todayISO]);
+	const dailyReport = (0, import_react.useMemo)(() => getDailyHabitReport(habits, habitLogs, selectedDateISO, todayISO), [
+		habits,
+		habitLogs,
+		selectedDateISO,
+		todayISO
+	]);
+	const weeklyReport = (0, import_react.useMemo)(() => getWeeklyHabitReport(habits, habitLogs, weekStartISO, todayISO), [
+		habits,
+		habitLogs,
+		weekStartISO,
+		todayISO
+	]);
+	const monthlyReport = (0, import_react.useMemo)(() => getMonthlyHabitReport(habits, habitLogs, monthCursor.year, monthCursor.monthIndex, todayISO), [
+		habits,
+		habitLogs,
+		monthCursor,
+		todayISO
+	]);
+	const shiftMonth = (delta) => {
+		setMonthCursor((prev) => {
+			const nextDate = new Date(prev.year, prev.monthIndex + delta, 1);
+			return {
+				year: nextDate.getFullYear(),
+				monthIndex: nextDate.getMonth()
+			};
+		});
+	};
+	const openDayFromCalendar = (dateISO) => {
+		setSelectedDateISO(dateISO);
+		setPeriod("daily");
+	};
+	if (habits.length === 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-8 text-center",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+			className: "text-sm font-semibold text-slate-700 dark:text-slate-200",
+			children: "No habits to report yet"
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+			className: "mt-1 text-xs text-slate-500 dark:text-slate-400",
+			children: "Add your first habit to unlock daily, weekly, and monthly progress reports."
+		})]
+	});
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "space-y-4",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-200/70 dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800",
+				children: [
+					"daily",
+					"weekly",
+					"monthly"
+				].map((p) => {
+					return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: () => setPeriod(p),
+						className: `min-h-[40px] rounded-xl text-sm font-semibold capitalize transition-colors cursor-pointer ${period === p ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+						children: p
+					}, p);
+				})
+			}),
+			period === "daily" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-3",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setSelectedDateISO((d) => addDaysISO(d, -1)),
+									className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+									"aria-label": "Previous day",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronLeft, { className: "w-4 h-4" })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-col items-center min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-bold text-slate-900 dark:text-slate-100",
+										children: formatDisplayDate(selectedDateISO)
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "date",
+										value: selectedDateISO,
+										onChange: (e) => {
+											if (e.target.value) setSelectedDateISO(e.target.value);
+										},
+										"aria-label": "Pick report date",
+										className: "mt-0.5 text-xs text-slate-500 dark:text-slate-400 bg-transparent text-center cursor-pointer focus:outline-none"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setSelectedDateISO((d) => addDaysISO(d, 1)),
+									className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+									"aria-label": "Next day",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-4 h-4" })
+								})
+							]
+						}),
+						selectedDateISO !== todayISO && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex justify-center",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setSelectedDateISO(todayISO),
+								className: "min-h-[32px] px-3 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-xs font-semibold cursor-pointer",
+								children: "Jump to Today"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500 dark:text-slate-400",
+								children: dailyReport.isFuture ? "Scheduled habits" : "Daily completion"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-base font-bold tabular-nums text-slate-900 dark:text-slate-100",
+								children: dailyReport.isFuture ? `${dailyReport.upcoming.length} upcoming` : `${dailyReport.completed.length} of ${dailyReport.scheduled.length} done`
+							})] }), dailyReport.percent !== null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400",
+								children: [dailyReport.percent, "%"]
+							})]
+						}),
+						dailyReport.percent !== null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "h-full rounded-full bg-emerald-500 transition-all duration-300",
+								style: { width: `${dailyReport.percent}%` }
+							})
+						})
+					]
+				}), dailyReport.scheduled.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-6 text-center",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-sm font-medium text-slate-600 dark:text-slate-300",
+						children: "No habits were scheduled on this date."
+					})
+				}) : dailyReport.isFuture ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+					className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clock, { className: "w-3.5 h-3.5" }),
+							"Upcoming (",
+							dailyReport.upcoming.length,
+							")"
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "space-y-2",
+						children: dailyReport.upcoming.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0B1120] border border-slate-200/70 dark:border-slate-800/80",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0",
+								style: { backgroundColor: h.color },
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+									name: h.icon,
+									className: "w-4 h-4"
+								})
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-sm font-medium text-slate-800 dark:text-slate-200 truncate",
+								children: h.name
+							})]
+						}, h.id))
+					})]
+				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-1 md:grid-cols-2 gap-4",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5" }),
+								"Completed (",
+								dailyReport.completed.length,
+								")"
+							]
+						}), dailyReport.completed.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-500 dark:text-slate-400 py-2",
+							children: "None completed on this date."
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "space-y-2",
+							children: dailyReport.completed.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => onToggleCompletion(h.id, selectedDateISO),
+								className: "w-full min-h-[48px] flex items-center justify-between gap-3 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-left hover:bg-emerald-500/15 transition-colors cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2.5 min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0",
+										style: { backgroundColor: h.color },
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+											name: h.icon,
+											className: "w-4 h-4"
+										})
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-sm font-medium text-slate-900 dark:text-slate-100 truncate",
+										children: h.name
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0",
+									children: "Undo"
+								})]
+							}, h.id))
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleAlert, { className: "w-3.5 h-3.5" }),
+								"Missed (",
+								dailyReport.missed.length,
+								")"
+							]
+						}), dailyReport.missed.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-xs text-slate-500 dark:text-slate-400 py-2",
+							children: "Nothing missed on this date. Great work!"
+						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "space-y-2",
+							children: dailyReport.missed.map((h) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => onToggleCompletion(h.id, selectedDateISO),
+								className: "w-full min-h-[48px] flex items-center justify-between gap-3 p-2.5 rounded-xl bg-rose-500/5 border border-rose-500/20 text-left hover:bg-rose-500/10 transition-colors cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2.5 min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0 opacity-85",
+										style: { backgroundColor: h.color },
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+											name: h.icon,
+											className: "w-4 h-4"
+										})
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-sm font-medium text-slate-900 dark:text-slate-100 truncate",
+										children: h.name
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 shrink-0",
+									children: "Mark done"
+								})]
+							}, h.id))
+						})]
+					})]
+				})]
+			}),
+			period === "weekly" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "space-y-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-3",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setWeekStartISO((w) => addDaysISO(w, -7)),
+									className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+									"aria-label": "Previous week",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronLeft, { className: "w-4 h-4" })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "text-center min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums",
+										children: formatWeekRange(weekStartISO)
+									}), weekStartISO !== currentWeekStart && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setWeekStartISO(currentWeekStart),
+										className: "mt-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 cursor-pointer",
+										children: "This week"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setWeekStartISO((w) => addDaysISO(w, 7)),
+									className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+									"aria-label": "Next week",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-4 h-4" })
+								})
+							]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-slate-500 dark:text-slate-400",
+								children: "Weekly completion"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-base font-bold tabular-nums text-slate-900 dark:text-slate-100",
+								children: weeklyReport.totalScheduled > 0 ? `${weeklyReport.totalDone} of ${weeklyReport.totalScheduled} done` : "No scheduled days yet"
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400",
+								children: weeklyReport.overallPercent !== null ? `${weeklyReport.overallPercent}%` : "—"
+							})]
+						}),
+						weeklyReport.overallPercent !== null && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "h-full rounded-full bg-emerald-500 transition-all duration-300",
+								style: { width: `${weeklyReport.overallPercent}%` }
+							})
+						})
+					]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 overflow-hidden",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "overflow-x-auto",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
+							className: "w-full min-w-[460px] text-left border-collapse",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", { children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", {
+								className: "border-b border-slate-200 dark:border-slate-800",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-3 pl-4 pr-2 text-xs font-semibold text-slate-500 dark:text-slate-400 sticky left-0 bg-white dark:bg-[#111827] z-10",
+										children: "Habit"
+									}),
+									weeklyReport.days.map((dateISO, idx) => {
+										const d = parseLocalDateISO(dateISO);
+										const isToday = dateISO === todayISO;
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+											className: "py-2.5 px-1 text-center",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-col items-center",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: `text-[10px] font-semibold uppercase ${isToday ? "text-indigo-600 dark:text-indigo-400" : "text-slate-400 dark:text-slate-500"}`,
+													children: WEEKDAY_SHORT_LABELS[MONDAY_FIRST_DAYS[idx]].slice(0, 2)
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: `mt-0.5 text-xs tabular-nums font-bold ${isToday ? "text-indigo-600 dark:text-indigo-400" : "text-slate-600 dark:text-slate-300"}`,
+													children: d.getDate()
+												})]
+											})
+										}, dateISO);
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+										className: "py-3 pl-2 pr-4 text-right text-xs font-semibold text-slate-500 dark:text-slate-400",
+										children: "Rate"
+									})
+								]
+							}) }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", {
+								className: "divide-y divide-slate-100 dark:divide-slate-800/80",
+								children: weeklyReport.rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "py-2.5 pl-4 pr-2 sticky left-0 bg-white dark:bg-[#111827] z-10 max-w-[145px]",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-2 min-w-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "w-6 h-6 rounded-md flex items-center justify-center text-white shrink-0",
+												style: { backgroundColor: row.habit.color },
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+													name: row.habit.icon,
+													className: "w-3.5 h-3.5"
+												})
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												className: "text-xs font-semibold text-slate-800 dark:text-slate-200 truncate",
+												children: row.habit.name
+											})]
+										})
+									}),
+									row.cells.map((cell) => {
+										const interactive = cell.status === "done" || cell.status === "missed";
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+											className: "py-2 px-1 text-center",
+											children: [
+												cell.status === "done" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => onToggleCompletion(row.habit.id, cell.dateISO),
+													"aria-label": `Mark ${row.habit.name} incomplete on ${cell.dateISO}`,
+													className: "w-8 h-8 mx-auto rounded-lg flex items-center justify-center text-white transition-transform active:scale-95 cursor-pointer",
+													style: { backgroundColor: row.habit.color },
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-4 h-4 stroke-[2.75]" })
+												}),
+												cell.status === "missed" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => onToggleCompletion(row.habit.id, cell.dateISO),
+													"aria-label": `Mark ${row.habit.name} complete on ${cell.dateISO}`,
+													className: "w-8 h-8 mx-auto rounded-lg border-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1120] hover:border-indigo-400 transition-colors cursor-pointer"
+												}),
+												!interactive && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+													className: `w-8 h-8 mx-auto rounded-lg flex items-center justify-center ${cell.status === "upcoming" ? "border border-dashed border-slate-300 dark:border-slate-700 text-slate-400 dark:text-slate-600" : "text-slate-300 dark:text-slate-700"}`,
+													title: cell.status === "upcoming" ? "Upcoming" : cell.status === "unscheduled" ? "Not scheduled" : "Before habit was added",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Minus, { className: "w-3 h-3" })
+												})
+											]
+										}, cell.dateISO);
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+										className: "py-2.5 pl-2 pr-4 text-right tabular-nums text-xs font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap",
+										children: row.percent !== null ? `${row.percent}%` : "—"
+									})
+								] }, row.habit.id))
+							})]
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Tap a day cell to toggle completion for today or past days." })
+					})]
+				})]
+			}),
+			period === "monthly" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "space-y-4",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-4",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => shiftMonth(-1),
+										className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+										"aria-label": "Previous month",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronLeft, { className: "w-4 h-4" })
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "text-center",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-sm font-bold text-slate-900 dark:text-slate-100",
+											children: monthlyReport.label
+										}), (monthCursor.year !== currentMonth.year || monthCursor.monthIndex !== currentMonth.monthIndex) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setMonthCursor(currentMonth),
+											className: "mt-0.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 cursor-pointer",
+											children: "This month"
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => shiftMonth(1),
+										className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+										"aria-label": "Next month",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-4 h-4" })
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "grid grid-cols-7 gap-1.5 text-center",
+								children: [
+									MONDAY_FIRST_DAYS.map((dayIdx) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "text-[11px] font-semibold text-slate-400 dark:text-slate-500 pb-1",
+										children: WEEKDAY_MIN_LABELS[dayIdx]
+									}, dayIdx)),
+									Array.from({ length: monthlyReport.leadingEmptyCells }).map((_, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {}, `empty-${i}`)),
+									monthlyReport.days.map((day) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => openDayFromCalendar(day.dateISO),
+										title: day.isFuture ? `${day.dateISO} (future)` : day.scheduledCount > 0 ? `${day.dateISO}: ${day.doneCount}/${day.scheduledCount} done` : `${day.dateISO}: no habits scheduled`,
+										className: `aspect-square rounded-xl flex flex-col items-center justify-center text-xs tabular-nums transition-transform active:scale-95 cursor-pointer ${getHeatmapClass(day.ratio, day.isFuture)} ${day.isToday ? "ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-[#111827]" : ""}`,
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: day.day })
+									}, day.dateISO))
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-[11px] text-slate-500 dark:text-slate-400",
+									children: "Tap a day for details"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-[10px] text-slate-400 mr-1",
+											children: "Less"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-3 h-3 rounded bg-slate-200/80 dark:bg-slate-800" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-3 h-3 rounded bg-emerald-200/90 dark:bg-emerald-950" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-3 h-3 rounded bg-emerald-400/80 dark:bg-emerald-800/80" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-3 h-3 rounded bg-emerald-500" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "w-3 h-3 rounded bg-emerald-600" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-[10px] text-slate-400 ml-1",
+											children: "More"
+										})
+									]
+								})]
+							})
+						]
+					}),
+					(monthlyReport.bestHabit || monthlyReport.weakestHabit) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
+						children: [monthlyReport.bestHabit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 flex items-center gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-5 h-5" })
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs font-medium text-slate-500 dark:text-slate-400",
+										children: "Best habit"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-bold text-slate-900 dark:text-slate-100 truncate",
+										children: monthlyReport.bestHabit.habit.name
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400",
+										children: [
+											monthlyReport.bestHabit.percent,
+											"% (",
+											monthlyReport.bestHabit.doneCount,
+											"/",
+											monthlyReport.bestHabit.scheduledCount,
+											")"
+										]
+									})
+								]
+							})]
+						}), monthlyReport.weakestHabit && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 flex items-center gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "w-10 h-10 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TrendingDown, { className: "w-5 h-5" })
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs font-medium text-slate-500 dark:text-slate-400",
+										children: "Needs focus"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-sm font-bold text-slate-900 dark:text-slate-100 truncate",
+										children: monthlyReport.weakestHabit.habit.name
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-xs font-semibold tabular-nums text-amber-600 dark:text-amber-400",
+										children: [
+											monthlyReport.weakestHabit.percent,
+											"% (",
+											monthlyReport.weakestHabit.doneCount,
+											"/",
+											monthlyReport.weakestHabit.scheduledCount,
+											")"
+										]
+									})
+								]
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-3",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+								className: "text-sm font-bold text-slate-900 dark:text-slate-100",
+								children: "By habit"
+							}), monthlyReport.overallPercent !== null && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: "text-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400",
+								children: [
+									"Overall: ",
+									monthlyReport.overallPercent,
+									"%"
+								]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "space-y-3",
+							children: monthlyReport.habitStats.map((stat) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "space-y-1.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center justify-between gap-3",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2.5 min-w-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0",
+											style: { backgroundColor: stat.habit.color },
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+												name: stat.habit.icon,
+												className: "w-3.5 h-3.5"
+											})
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-sm font-medium text-slate-800 dark:text-slate-200 truncate",
+											children: stat.habit.name
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-xs font-bold tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap",
+										children: stat.percent !== null ? `${stat.percent}% (${stat.doneCount}/${stat.scheduledCount})` : "No scheduled days"
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "h-full rounded-full transition-all duration-300",
+										style: {
+											width: `${stat.percent ?? 0}%`,
+											backgroundColor: stat.habit.color
+										}
+									})
+								})]
+							}, stat.habit.id))
+						})]
+					})
+				]
+			})
+		]
+	});
+};
+// src/screens/HabitsScreen.tsx
+var HabitsScreen = () => {
+	const { state, addHabit, updateHabit, deleteHabit, reorderHabit, toggleHabitCompletion } = useStudy();
+	const [todayISO, setTodayISO] = (0, import_react.useState)(() => getTodayISO());
+	const [selectedDateISO, setSelectedDateISO] = (0, import_react.useState)(() => getTodayISO());
+	const [activeTab, setActiveTab] = (0, import_react.useState)("track");
+	const [manageMode, setManageMode] = (0, import_react.useState)(false);
+	const [modalOpen, setModalOpen] = (0, import_react.useState)(false);
+	const [editingHabit, setEditingHabit] = (0, import_react.useState)(null);
+	const [confirmDeleteId, setConfirmDeleteId] = (0, import_react.useState)(null);
+	(0, import_react.useEffect)(() => {
+		let timeoutId;
+		const syncDate = () => {
+			const fresh = getTodayISO();
+			setTodayISO((prev) => {
+				if (prev !== fresh) {
+					setSelectedDateISO((sel) => sel === prev ? fresh : sel);
+					return fresh;
+				}
+				return prev;
+			});
+		};
+		const scheduleMidnightRefresh = () => {
+			const now = /* @__PURE__ */ new Date();
+			const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+			const ms = Math.max(1e3, nextMidnight.getTime() - now.getTime());
+			timeoutId = window.setTimeout(() => {
+				syncDate();
+				scheduleMidnightRefresh();
+			}, ms);
+		};
+		scheduleMidnightRefresh();
+		const handleVisibility = () => {
+			if (document.visibilityState === "visible") syncDate();
+		};
+		document.addEventListener("visibilitychange", handleVisibility);
+		return () => {
+			if (timeoutId) window.clearTimeout(timeoutId);
+			document.removeEventListener("visibilitychange", handleVisibility);
+		};
+	}, []);
+	const habits = (0, import_react.useMemo)(() => sortHabits(state.habits || []), [state.habits]);
+	const habitLogs = state.habitLogs || {};
+	const isFutureDate = selectedDateISO > todayISO;
+	const isToday = selectedDateISO === todayISO;
+	const dayStrip = (0, import_react.useMemo)(() => {
+		const days = [];
+		for (let offset = -5; offset <= 1; offset++) days.push(addDaysISO(selectedDateISO, offset));
+		return days;
+	}, [selectedDateISO]);
+	const visibleHabits = (0, import_react.useMemo)(() => {
+		if (manageMode) return habits;
+		return habits.filter((h) => isHabitScheduledOnDate(h, selectedDateISO));
+	}, [
+		habits,
+		manageMode,
+		selectedDateISO
+	]);
+	const scheduledForDate = (0, import_react.useMemo)(() => habits.filter((h) => isHabitScheduledOnDate(h, selectedDateISO)), [habits, selectedDateISO]);
+	const completedForDate = (0, import_react.useMemo)(() => {
+		if (isFutureDate) return 0;
+		return scheduledForDate.filter((h) => isHabitCompletedOnDate(h.id, selectedDateISO, habitLogs)).length;
+	}, [
+		isFutureDate,
+		scheduledForDate,
+		selectedDateISO,
+		habitLogs
+	]);
+	const progressPercent = !isFutureDate && scheduledForDate.length > 0 ? Math.round(completedForDate / scheduledForDate.length * 100) : 0;
+	const streaksById = (0, import_react.useMemo)(() => {
+		const map = /* @__PURE__ */ new Map();
+		for (const habit of habits) map.set(habit.id, calculateHabitStreaks(habit, habitLogs, todayISO));
+		return map;
+	}, [
+		habits,
+		habitLogs,
+		todayISO
+	]);
+	const formattedSelectedDate = (0, import_react.useMemo)(() => {
+		return parseLocalDateISO(selectedDateISO).toLocaleDateString(void 0, {
+			weekday: "long",
+			month: "short",
+			day: "numeric"
+		});
+	}, [selectedDateISO]);
+	const openAddModal = () => {
+		setEditingHabit(null);
+		setModalOpen(true);
+	};
+	const openEditModal = (habit) => {
+		setEditingHabit(habit);
+		setModalOpen(true);
+	};
+	const handleSaveHabit = (input) => {
+		if (editingHabit) updateHabit(editingHabit.id, input);
+		else addHabit(input);
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "space-y-5",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+					className: "text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100",
+					children: "Habits"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "text-sm text-slate-500 dark:text-slate-400",
+					children: formattedSelectedDate
+				})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2",
+					children: [habits.length > 0 && activeTab === "track" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: () => {
+							setManageMode((v) => !v);
+							setConfirmDeleteId(null);
+						},
+						className: `min-h-[44px] px-3.5 rounded-xl text-sm font-semibold border flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${manageMode ? "bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-transparent" : "bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"}`,
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SlidersHorizontal, { className: "w-4 h-4" }), manageMode ? "Done" : "Manage"]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
+						onClick: openAddModal,
+						className: "min-h-[44px] px-4 rounded-xl bg-indigo-600 text-white text-sm font-bold flex items-center gap-2 hover:bg-indigo-500 transition-colors whitespace-nowrap cursor-pointer",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-4 h-4" }), "Add habit"]
+					})]
+				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-slate-200/70 dark:bg-[#111827] border border-slate-200/80 dark:border-slate-800",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => setActiveTab("track"),
+					className: `min-h-[42px] rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${activeTab === "track" ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ListChecks, { className: "w-4 h-4" }), "Daily Check-in"]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => {
+						setManageMode(false);
+						setConfirmDeleteId(null);
+						setActiveTab("reports");
+					},
+					className: `min-h-[42px] rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${activeTab === "reports" ? "bg-white dark:bg-indigo-600 text-slate-900 dark:text-white shadow-sm" : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"}`,
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChartColumn, { className: "w-4 h-4" }), "Reports"]
+				})]
+			}),
+			activeTab === "reports" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitReports, {
+				habits,
+				habitLogs,
+				todayISO,
+				onToggleCompletion: toggleHabitCompletion
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "space-y-4",
+				children: [
+					!manageMode && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setSelectedDateISO((d) => addDaysISO(d, -1)),
+									className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+									"aria-label": "Previous day",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronLeft, { className: "w-4 h-4" })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2 min-w-0",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-sm font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap",
+											children: formatDisplayDate(selectedDateISO)
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											type: "date",
+											value: selectedDateISO,
+											onChange: (e) => {
+												if (e.target.value) setSelectedDateISO(e.target.value);
+											},
+											"aria-label": "Select date",
+											className: "text-xs text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 cursor-pointer"
+										}),
+										!isToday && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setSelectedDateISO(todayISO),
+											className: "min-h-[30px] px-2.5 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 text-xs font-semibold whitespace-nowrap cursor-pointer",
+											children: "Today"
+										})
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setSelectedDateISO((d) => addDaysISO(d, 1)),
+									className: "min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer",
+									"aria-label": "Next day",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-4 h-4" })
+								})
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "grid grid-cols-7 gap-1.5",
+							children: dayStrip.map((dateISO) => {
+								const d = parseLocalDateISO(dateISO);
+								const isSelected = dateISO === selectedDateISO;
+								const isDayToday = dateISO === todayISO;
+								const isDayFuture = dateISO > todayISO;
+								const daySched = habits.filter((h) => isHabitScheduledOnDate(h, dateISO));
+								const dayDone = isDayFuture ? 0 : daySched.filter((h) => isHabitCompletedOnDate(h.id, dateISO, habitLogs)).length;
+								const allDone = !isDayFuture && daySched.length > 0 && dayDone === daySched.length;
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => setSelectedDateISO(dateISO),
+									className: `min-h-[54px] rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-colors cursor-pointer ${isSelected ? "bg-indigo-600 border-indigo-600 text-white" : isDayToday ? "bg-indigo-500/10 border-indigo-500/40 text-indigo-700 dark:text-indigo-300" : isDayFuture ? "bg-slate-50/70 dark:bg-[#0B1120]/60 border-slate-200/70 dark:border-slate-800/60 text-slate-400 dark:text-slate-500" : "bg-slate-50 dark:bg-[#0B1120] border-slate-200/70 dark:border-slate-800 text-slate-700 dark:text-slate-300"}`,
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-[10px] font-semibold uppercase",
+											children: WEEKDAY_SHORT_LABELS[d.getDay()]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-sm font-bold tabular-nums leading-none",
+											children: d.getDate()
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `w-1.5 h-1.5 rounded-full mt-0.5 ${allDone ? isSelected ? "bg-emerald-300" : "bg-emerald-500" : dayDone > 0 ? isSelected ? "bg-amber-200" : "bg-amber-500" : "bg-transparent"}` })
+									]
+								}, dateISO);
+							})
+						})]
+					}),
+					!manageMode && isFutureDate && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-slate-100 dark:bg-[#111827] border border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-slate-600 dark:text-slate-300",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-4 h-4 shrink-0 text-slate-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+							"Future days are view-only. Come back on ",
+							formatDisplayDate(selectedDateISO),
+							" to check off your habits."
+						] })]
+					}),
+					!manageMode && habits.length > 0 && scheduledForDate.length > 0 && !isFutureDate && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs font-medium text-slate-500 dark:text-slate-400",
+								children: isToday ? "Today's progress" : `${formatDisplayDate(selectedDateISO)}'s progress`
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100",
+								children: [
+									completedForDate,
+									" of ",
+									scheduledForDate.length,
+									" done"
+								]
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+								className: `text-xl font-bold tabular-nums ${progressPercent === 100 ? "text-emerald-600 dark:text-emerald-400" : "text-indigo-600 dark:text-indigo-400"}`,
+								children: [progressPercent, "%"]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "h-3 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: `h-full rounded-full transition-all duration-300 ${progressPercent === 100 ? "bg-emerald-500" : "bg-indigo-600"}`,
+								style: { width: `${progressPercent}%` }
+							})
+						})]
+					}),
+					manageMode && habits.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "rounded-2xl bg-indigo-500/10 border border-indigo-500/20 px-4 py-3 text-xs font-medium text-indigo-800 dark:text-indigo-200",
+						children: "Reorder habits with the arrows, edit details, or delete habits below."
+					}),
+					habits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center space-y-3",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "w-12 h-12 rounded-2xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ListChecks, { className: "w-6 h-6" })
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								className: "text-base font-bold text-slate-900 dark:text-slate-100",
+								children: "Start building daily consistency"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-sm text-slate-500 dark:text-slate-400 max-w-sm mx-auto",
+								children: "Track small daily habits like reading, hydrating, reviewing notes, or exercising."
+							})] }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: openAddModal,
+								className: "min-h-[44px] px-5 rounded-xl bg-indigo-600 text-white text-sm font-bold inline-flex items-center gap-2 hover:bg-indigo-500 cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-4 h-4" }), "Add your first habit"]
+							})
+						]
+					}) : visibleHabits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-2xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 p-7 text-center space-y-2",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-sm font-semibold text-slate-700 dark:text-slate-200",
+								children: ["No habits scheduled for ", formatDisplayDate(selectedDateISO)]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs text-slate-500 dark:text-slate-400",
+								children: [
+									"You have ",
+									habits.length,
+									" ",
+									habits.length === 1 ? "habit" : "habits",
+									" on other repeat days or added after this date."
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setManageMode(true),
+								className: "mt-2 min-h-[38px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer",
+								children: "Manage all habits"
+							})
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "space-y-2.5",
+						children: visibleHabits.map((habit, index) => {
+							const isDone = !isFutureDate && isHabitCompletedOnDate(habit.id, selectedDateISO, habitLogs);
+							const streaks = streaksById.get(habit.id) || {
+								currentStreak: 0,
+								bestStreak: 0
+							};
+							const isConfirmingDelete = confirmDeleteId === habit.id;
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: `rounded-2xl border transition-colors p-3.5 ${isDone && !manageMode ? "bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08] border-emerald-500/30" : "bg-white dark:bg-[#111827] border-slate-200 dark:border-slate-800"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-3",
+									children: [
+										!manageMode && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											disabled: isFutureDate,
+											onClick: () => toggleHabitCompletion(habit.id, selectedDateISO),
+											"aria-label": isFutureDate ? `${habit.name} cannot be ticked on a future day` : isDone ? `Unmark ${habit.name}` : `Mark ${habit.name} as done`,
+											"aria-pressed": isDone,
+											className: `min-h-[48px] min-w-[48px] rounded-2xl border-2 flex items-center justify-center shrink-0 transition-all ${isFutureDate ? "border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-300 dark:text-slate-700 cursor-not-allowed" : isDone ? "border-transparent text-white active:scale-95 cursor-pointer" : "border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-[#0B1120] hover:border-indigo-500 active:scale-95 cursor-pointer"}`,
+											style: isDone && !isFutureDate ? { backgroundColor: habit.color } : void 0,
+											children: isDone ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-6 h-6 stroke-[3]" }) : isFutureDate ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-4 h-4" }) : null
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0",
+											style: { backgroundColor: habit.color },
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitIcon, {
+												name: habit.icon,
+												className: "w-5 h-5"
+											})
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex-1 min-w-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: `text-sm font-bold truncate ${isDone && !manageMode ? "text-slate-500 dark:text-slate-400 line-through" : "text-slate-900 dark:text-slate-100"}`,
+												children: habit.name
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatRepeatDays(habit.repeatDays) }),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "inline-flex items-center gap-1 tabular-nums font-semibold text-amber-600 dark:text-amber-400",
+														children: [
+															/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Flame, { className: "w-3 h-3" }),
+															streaks.currentStreak,
+															"d"
+														]
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+														className: "inline-flex items-center gap-1 tabular-nums",
+														children: [
+															/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trophy, { className: "w-3 h-3" }),
+															"Best ",
+															streaks.bestStreak,
+															"d"
+														]
+													})
+												]
+											})]
+										}),
+										manageMode ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1 shrink-0",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													disabled: index === 0,
+													onClick: () => reorderHabit(habit.id, "up"),
+													className: "min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed",
+													"aria-label": `Move ${habit.name} up`,
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUp, { className: "w-4 h-4" })
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													disabled: index === visibleHabits.length - 1,
+													onClick: () => reorderHabit(habit.id, "down"),
+													className: "min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed",
+													"aria-label": `Move ${habit.name} down`,
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, { className: "w-4 h-4" })
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => openEditModal(habit),
+													className: "min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer",
+													"aria-label": `Edit ${habit.name}`,
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pencil, { className: "w-4 h-4" })
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setConfirmDeleteId((cur) => cur === habit.id ? null : habit.id),
+													className: "min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer",
+													"aria-label": `Delete ${habit.name}`,
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-4 h-4" })
+												})
+											]
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => openEditModal(habit),
+											className: "min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 cursor-pointer",
+											"aria-label": `Edit ${habit.name}`,
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pencil, { className: "w-4 h-4" })
+										})
+									]
+								}), manageMode && isConfirmingDelete && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-xs font-medium text-rose-600 dark:text-rose-400",
+										children: [
+											"Delete “",
+											habit.name,
+											"” and all check-in history?"
+										]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2 shrink-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => setConfirmDeleteId(null),
+											className: "min-h-[36px] px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer",
+											children: "Cancel"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => {
+												deleteHabit(habit.id);
+												setConfirmDeleteId(null);
+											},
+											className: "min-h-[36px] px-3 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-500 cursor-pointer",
+											children: "Confirm Delete"
+										})]
+									})]
+								})]
+							}, habit.id);
+						})
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitModal, {
+				isOpen: modalOpen,
+				habit: editingHabit,
+				onClose: () => setModalOpen(false),
+				onSave: handleSaveHabit,
+				onDelete: deleteHabit
+			})
+		]
+	});
+};
 // src/App.tsx
 /**
 * @license
@@ -20595,6 +22669,7 @@ var ScreenRouter = () => {
 		case "today": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TodayScreen, {});
 		case "study-plan": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(StudyPlanScreen, {});
 		case "add-topic": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AddTopicScreen, {});
+		case "habits": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HabitsScreen, {});
 		case "timer": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TimerScreen, {});
 		case "subjects": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SubjectsScreen, {});
 		case "goals": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(GoalsRewardsScreen, {});

@@ -15,6 +15,7 @@ import { GoalsRewardsScreen } from './screens/GoalsRewardsScreen';
 import { ExamsScreen } from './screens/ExamsScreen';
 import { AnalyticsScreen } from './screens/AnalyticsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { HabitsScreen } from './screens/HabitsScreen';
 
 const ScreenRouter: React.FC = () => {
   const { activeScreen, isHydrated } = useStudy();
@@ -34,6 +35,8 @@ const ScreenRouter: React.FC = () => {
       return <StudyPlanScreen />;
     case 'add-topic':
       return <AddTopicScreen />;
+    case 'habits':
+      return <HabitsScreen />;
     case 'timer':
       return <TimerScreen />;
     case 'subjects':
